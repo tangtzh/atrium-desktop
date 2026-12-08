@@ -1,3 +1,6 @@
+// WM_POINTER* is guarded by WINVER >= 0x0603 in winuser.h; the target version is
+// set for the whole tree in native/CMakeLists.txt.
+
 #include "ui/surface.h"
 
 #include "clock.h"
@@ -300,6 +303,81 @@ bool Surface::HandleMouse(UINT m, LPARAM& l)
     return false;
 }
 
+namespace {
+// One sample per burst is enough to tell whether a panel saw the finger.
+void LogSurfaceTouch(const wchar_t* tag, uint32_t id, int steps = 0)
+{
+    static ULONGLONG last = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (now - last < 1500)
+        return;
+    last = now;
+    Log(L"touch: surface %s id=%u steps=%d", tag, id, steps);
+}
+} // namespace
+
+// Panels scroll on WM_MOUSEWHEEL; touch does not generate wheel messages. A
+// vertical finger drag is translated into wheel notches here, so the start
+// menu, notifications, control center and calendar scroll the same way a mouse
+// wheel does. DOWN/UP and sideways moves are left alone: the panel still gets
+// its touch tap, and Launchpad gets the WM_MOUSEMOVE drag that turns pages.
+bool Surface::HandleTouchPan(UINT m, WPARAM w, LPARAM l)
+{
+    switch (m) {
+    case WM_POINTERDOWN:
+    case WM_POINTERUPDATE:
+    case WM_POINTERUP:
+    case WM_POINTERCAPTURECHANGED: break;
+    default: return false;
+    }
+    const uint32_t id = GET_POINTERID_WPARAM(w);
+    if (m == WM_POINTERDOWN) {
+        POINTER_INPUT_TYPE type = PT_POINTER;
+        bool touchLike = GetPointerType(id, &type) && (type == PT_TOUCH || type == PT_PEN);
+        if (!touchLike) {
+            POINTER_INFO info{};
+            touchLike = GetPointerInfo(id, &info) && (info.pointerType == PT_TOUCH || info.pointerType == PT_PEN);
+        }
+        if (!touchLike)
+            return false;
+        touchDown_ = true;
+        if (!touchPanning_) {
+            touchPanning_ = true;
+            touchPanId_ = id;
+            touchPanY_ = GET_Y_LPARAM(l);
+            LogSurfaceTouch(L"down", id);
+        }
+        // Let DefWindowProc synthesize the compatibility press. Panels take
+        // taps through WM_LBUTTON* and Launchpad turns pages from a sideways
+        // WM_MOUSEMOVE drag, so swallowing the pointer message breaks both.
+        return false;
+    }
+    if (!touchPanning_ || id != touchPanId_)
+        return false;
+    if (m == WM_POINTERUP || m == WM_POINTERCAPTURECHANGED) {
+        touchPanning_ = false;
+        touchDown_ = false;
+        return false;
+    }
+    constexpr int kStepPx = 36;
+    const int y = GET_Y_LPARAM(l);
+    int steps = (touchPanY_ - y) / kStepPx; // finger up: content scrolls down
+    if (!steps) {
+        // Horizontal and sub-threshold moves must reach DefWindowProc: it is
+        // what produces the WM_MOUSEMOVE sequence Launchpad needs to drag a
+        // page. Consuming them left the grid unscrollable.
+        LogSurfaceTouch(L"move", id);
+        return false;
+    }
+    steps = std::clamp(steps, -4, 4);
+    touchPanY_ -= steps * kStepPx;
+    touchPanUntil_ = GetTickCount64() + 400; // the lift must not become a click
+    LogSurfaceTouch(L"wheel", id, steps);
+    const int delta = -steps * WHEEL_DELTA;  // wheel-down when the finger goes up
+    PostMessageW(hwnd_, WM_MOUSEWHEEL, MAKEWPARAM(0, short(delta)), MAKELPARAM(GET_X_LPARAM(l), y));
+    return true;
+}
+
 bool Surface::HandleFrameMessage(UINT m, WPARAM w)
 {
     switch (m) {
@@ -354,6 +432,12 @@ LRESULT CALLBACK Surface::Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     if (self->clickThrough_ && m == WM_NCHITTEST)
         return HTTRANSPARENT;
     if (self->HandleFrameMessage(m, w))
+        return 0;
+    if (self->HandleTouchPan(m, w, l))
+        return 0;
+    // The compatibility click that ends a wheel pan is not a tap. Mouse moves
+    // stay live so a sideways finger drag can still turn Launchpad's pages.
+    if (GetTickCount64() < self->touchPanUntil_ && (m == WM_LBUTTONDOWN || m == WM_LBUTTONUP))
         return 0;
     if (self->HandleMouse(m, l))
         return 0;

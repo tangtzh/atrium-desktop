@@ -65,6 +65,7 @@ add_executable(atrium_unit_tests
     tray_interaction.cpp
     tray_match.cpp
     tray_protocol.cpp
+    touch_gestures.cpp
     weather.cpp
     widget_refresh.cpp
     win_key.cpp

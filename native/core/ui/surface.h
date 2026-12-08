@@ -222,6 +222,9 @@ public:
     void Ripple(float x, float y);
     POINT ScreenToContent(POINT screen) const { return POINT{screen.x - rect_.left, screen.y - rect_.top}; }
     POINT ContentToScreen(POINT content) const { return POINT{content.x + rect_.left, content.y + rect_.top}; }
+    // True while a finger is down on this panel. Panels use it to tell a touch
+    // drag (which must turn pages) from a mouse drag (which may lift an icon).
+    bool TouchDown() const { return touchDown_; }
     // Drops an image Canvas::Image cached under `key` (it is replaced by another).
     void ForgetImage(const std::wstring& key) { bitmaps_.erase(key); }
 
@@ -230,6 +233,7 @@ private:
     static LRESULT CALLBACK Proc(HWND, UINT, WPARAM, LPARAM);
     bool HandleFrameMessage(UINT m, WPARAM w);
     bool HandleMouse(UINT m, LPARAM& l);
+    bool HandleTouchPan(UINT m, WPARAM w, LPARAM l);
     void Paint();      // the frame now, unless one is being drawn: then the one after
     void PaintFrame();
     bool PrepareSwapTarget(int w, int h);
@@ -275,6 +279,13 @@ private:
     bool releaseResize_ = false;
     unsigned presentGen_ = 0;
     double paintMs_ = 0;
+    // Touch panning: a vertical finger drag is forwarded as wheel messages so
+    // every panel that already scrolls on the wheel scrolls on touch as well.
+    uint32_t touchPanId_ = 0;
+    bool touchDown_ = false;
+    bool touchPanning_ = false;
+    int touchPanY_ = 0;
+    ULONGLONG touchPanUntil_ = 0;
     // An animation's frames, logged when it ends (smoothness checks).
     struct Burst {
         double start = 0, last = 0, maxGap = 0, maxPaint = 0;

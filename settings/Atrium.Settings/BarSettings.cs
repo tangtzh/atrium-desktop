@@ -108,6 +108,7 @@ internal sealed partial class BarSettings
     public bool ClickWindowPicker { get; set; }
     public bool TaskbarAppVolume { get; set; }
     public double TaskbarAppVolumeStep { get; set; } = 2;
+    public bool TouchGestures { get; set; } = true;  // tap icons, swipe up for Start, swipe down for notifications
     public double NotifyTimeout { get; set; } = 6;    // seconds a popup stays
     public bool NotifyAlways { get; set; }            // popups stay until dismissed
     public string NotifyPlacement { get; set; } = "dock"; // dock (default) | topLeft | topRight | bottomLeft | bottomRight
@@ -267,7 +268,7 @@ internal sealed partial class BarSettings
         DockDisplayMode == o.DockDisplayMode && DockDisplayDelay == o.DockDisplayDelay && DockDisplay == o.DockDisplay && DesktopDisplay == o.DesktopDisplay &&
         TaskbarApps == o.TaskbarApps && TaskbarRightPrimaryOnly == o.TaskbarRightPrimaryOnly &&
         WindowsContextMenu == o.WindowsContextMenu && ClickWindowPicker == o.ClickWindowPicker && TaskbarAppVolume == o.TaskbarAppVolume &&
-        TaskbarAppVolumeStep == o.TaskbarAppVolumeStep && NotifyPlacement == o.NotifyPlacement &&
+        TaskbarAppVolumeStep == o.TaskbarAppVolumeStep && TouchGestures == o.TouchGestures && NotifyPlacement == o.NotifyPlacement &&
         (Pins == o.Pins || (Pins != null && o.Pins != null && Pins.SequenceEqual(o.Pins)));
 
     public bool SameMaterial(BarSettings o) =>

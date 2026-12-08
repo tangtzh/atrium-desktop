@@ -8,6 +8,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Static CRT: the core starts even if no runtime is installed.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo,Release>:Embedded>")
+# The Windows target version, set for the whole tree: the pointer and touch APIs the
+# task bar uses are only declared when the target is Windows 8.1 or newer.
+add_compile_definitions(WINVER=0x0A00 _WIN32_WINNT=0x0A00)
 # Release keeps its symbols (a .pdb beside the .exe, not shipped), so a hang or a crash can be
 # read; the optimisations are the same.
 if(ATRIUM_ASAN)

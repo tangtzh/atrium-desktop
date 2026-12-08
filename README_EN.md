@@ -203,6 +203,10 @@ More strip controls:
 
 Requirements: Windows 10 19041 or later; Windows 11 recommended.
 
+**Windows ARM64 and touch**: this branch also ships `Atrium-<version>-win-arm64.zip`, with a native ARM64 core and a self-contained settings app (no x64 emulation). On touch screens, tapping a bar item acts as a left click; swipe up from the bar for Start, swipe down for the notification centre, and icon hit targets grow briefly after a touch. Set `touchGestures` to `false` in `settings.json` to turn gestures off. Build it with `tools/build.ps1 -Arch arm64 -Ninja -Zip` after installing the VS 2022 "MSVC v143 ARM64 build tools".
+
+> The cross build uses `native/cmake/arm64-toolchain.cmake`, which locates the ARM64 cross compiler, the ARM64 target libraries and the matching-architecture Windows SDK libraries from an x64 host. When the VS installer knows about the ARM64 toolset, `tools/build.ps1` uses it directly; if the toolset files are in place but the installer does not register them, the script picks them up on its own (`bin/Hostx64/arm64` plus `lib/arm64`) and Visual Studio does not have to be reinstalled. If the VS installer cannot add the ARM64 component at all (it fails with an access-denied pipe and E_FAIL), `tools/install-arm64-toolchain.ps1` fetches the packages from the official Microsoft CDN and unpacks them in place. Publishing the settings app needs the .NET SDK 10 (`global.json` pins 10.0.403).
+
 ### If Windows blocks it
 
 Atrium's releases are not code-signed, so each new version's files have no reputation with Windows yet.

@@ -203,6 +203,10 @@ Windows 的桌面是几代设计叠起来的：任务栏、托盘、开始菜单
 
 系统要求：Windows 10 19041 及以上，推荐 Windows 11。
 
+**Windows ARM64 与触屏**：本分支额外提供 `Atrium-<版本>-win-arm64.zip`，原生 ARM64 核心与自包含设置中心，不需要 x64 模拟。触屏上轻点任务栏条目等同左键点击；从任务栏向上滑动打开开始菜单，向下滑动打开通知中心；触摸后图标命中区会临时放大。可在 `settings.json` 里把 `touchGestures` 设为 `false` 关闭手势。自己构建时使用 `tools/build.ps1 -Arch arm64 -Ninja -Zip`，需要 VS 2022 的「MSVC v143 ARM64 生成工具」。
+
+> 交叉编译用 `native/cmake/arm64-toolchain.cmake`：它从 x64 宿主上定位 ARM64 交叉编译器、ARM64 目标库和对应架构的 Windows SDK 库。若 VS 安装器注册了 ARM64 工具集，`tools/build.ps1` 会自动调用它；工具集文件已在位但安装器未登记时，脚本会直接使用这些文件（`bin/Hostx64/arm64` + `lib/arm64`），无需重装 Visual Studio。若 VS 安装器本身装不上 ARM64 组件（会报 `拒绝访问` / E_FAIL），可运行 `tools/install-arm64-toolchain.ps1` 从微软官方 CDN 直接取包并就地展开。设置中心的发布还需要 .NET SDK 10（`global.json` 锁定 10.0.403）。
+
 ### 被 Windows 拦截时
 
 Atrium 的发布包没有代码签名，每个新版本的文件在 Windows 那里都还没有信誉。

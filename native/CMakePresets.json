@@ -20,10 +20,29 @@
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
       }
+    },
+    {
+      "name": "win-arm64",
+      "description": "Newest installed Visual Studio generator, ARM64",
+      "architecture": "ARM64",
+      "binaryDir": "${sourceDir}/build/win-arm64"
+    },
+    {
+      "name": "win-arm64-ninja",
+      "description": "Ninja single-config build, ARM64 (cross-compiled from an x64 host)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/win-arm64",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/arm64-toolchain.cmake"
+      }
     }
   ],
   "buildPresets": [
     { "name": "win-x64-release", "configurePreset": "win-x64", "configuration": "Release" },
-    { "name": "win-x64-debug", "configurePreset": "win-x64", "configuration": "Debug" }
+    { "name": "win-x64-debug", "configurePreset": "win-x64", "configuration": "Debug" },
+    { "name": "win-arm64-release", "configurePreset": "win-arm64", "configuration": "Release" },
+    { "name": "win-arm64-debug", "configurePreset": "win-arm64", "configuration": "Debug" }
   ]
 }

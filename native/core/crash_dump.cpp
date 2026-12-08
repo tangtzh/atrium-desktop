@@ -54,12 +54,14 @@ struct ExceptionSnapshot {
 struct CrashRequest {
     DWORD pid = 0;
     DWORD threadId = 0;
+    // ARM64 keeps 2-byte members at their natural alignment, so the small fields
+    // come first: putting them last would pad the tail of the struct (C4324).
+    USHORT frameCount = 0;
+    bool stackOverflow = false;
     SYSTEMTIME localTime{};
     const wchar_t* reason = L"unknown";
-    bool stackOverflow = false;
     ExceptionSnapshot exception{};
     void* frames[kMaxStackFrames]{};
-    USHORT frameCount = 0;
 };
 
 struct StandaloneDumpState {

@@ -26,6 +26,7 @@
 #include "shell/displays.h"
 #include "shell/taskbar_audio.h"
 #include "taskbar_volume_gesture.h"
+#include "touch_gestures.h"
 
 #include <windows.h>
 #include <dwrite_3.h>
@@ -249,6 +250,13 @@ private:
     void ReceiveAppAudio();
     void StopAppAudio();
     void HandleRightButtonUp(HWND h, POINT pt);
+    // Mouse messages posted for a touch have this bit set: they are the click,
+    // compatibility mouse messages from the same touch are ignored.
+    static constexpr WPARAM kSyntheticMouseBit = WPARAM(1) << 31;
+    enum class TouchPhase { Down, Move, Up, Cancel };
+    bool HandleTouchPointer(HWND h, UINT message, WPARAM w, LPARAM l); // true when a touch/pen pointer was consumed
+    void HandleTouchFallback(HWND h, WPARAM w, LPARAM l);              // WM_TOUCH on devices without pointer messages
+    void HandleTouch(HWND h, TouchPhase phase, uint32_t id, POINT screen, ULONGLONG now);
     void ReadDisplays();
     struct RelayoutTarget;
     struct LayoutMetrics;
@@ -363,8 +371,16 @@ private:
     bool visible_ = true;
     bool tracking_ = false;
     std::wstring pressed_;
+    std::wstring touchPressed_;         // the target a finger pressed, kept independent of capture changes
     bool pressedLeft_ = false;
     POINT pressPt_{};
+    POINT touchDownClient_{};           // where the finger went down, in client px: a tap releases on this target
+    TouchGestureDetector touch_;
+    bool touchActive_ = false;          // a touch/pen finger was here recently: keep the hit targets finger-sized
+    bool suppressTouchMouse_ = false;   // only set after a touch was actually consumed: never swallow a mouse click
+    ULONGLONG lastTouchTick_ = 0;       // last consumed touch; bounds the compatibility-mouse suppression
+    ULONGLONG lastPointerTick_ = 0;     // last WM_POINTER*: suppresses the WM_TOUCH fallback on the same device
+    uint32_t touchPointerId_ = 0;       // finger identified on DOWN, so UP/MOVE do not depend on GetPointerInfo
     // Drag reorder (client px). The dragged item follows the pointer; the
     // others make room at `dragInsert_`.
     bool dragging_ = false;

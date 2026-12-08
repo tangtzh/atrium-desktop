@@ -1,3 +1,6 @@
+// WM_TOUCH / RegisterTouchWindow are guarded by WINVER in winuser.h; the target
+// version is set for the whole tree in native/CMakeLists.txt.
+
 #include "bar.h"
 
 #include "localization.h"
@@ -180,6 +183,9 @@ Bar::Bar(HINSTANCE instance, bool debugCapturable, std::wstring display)
     input_ = CreateWindowExW( // NOLINT(cppcoreguidelines-prefer-member-initializer): after RegisterClasses
         WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP, kInputClass, L"Atrium Bar Input", WS_POPUP, 0, 0, 1, 1, nullptr,
         nullptr, instance, nullptr);
+    // Touch devices that do not deliver WM_POINTER* still get WM_TOUCH. The
+    // handler ignores WM_TOUCH whenever pointer messages are arriving.
+    RegisterTouchWindow(input_, TWF_WANTPALM);
     SetWindowLongPtrW(input_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
     SetWindowLongPtrW(input_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&Bar::InputProc));
     SetWindowLongPtrW(visual_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));

@@ -262,6 +262,7 @@ private:
     int sel_ = -1, hover_ = -1, hoverHit_ = kGlass, pressed_ = -1;
     // A press: on a tile (moved, it lifts) or the glass (dragged sideways past a few DIP, it turns the pages).
     bool down_ = false, dragging_ = false;
+    bool touchPress_ = false;           // this press came from a finger: drag turns pages, never lifts an icon
     POINT downPt_{};
     float dragFrom_ = 0;     // pageShown_ when the drag began
     float dragSpeed_ = 0;    // pages/s, of the last moves

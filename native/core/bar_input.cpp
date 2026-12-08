@@ -1,3 +1,6 @@
+// WM_POINTER* is guarded by WINVER >= 0x0603 in winuser.h; the target version is
+// set for the whole tree in native/CMakeLists.txt.
+
 #include "bar.h"
 #include "clock.h"
 #include "localization.h"
@@ -13,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include <vector>
 
 namespace atrium {
 
@@ -33,9 +37,20 @@ RECT Bar::EdgeZone() const { return BarEdgeZone(edge_, window_, monitor_, scene_
 
 std::wstring Bar::HitTest(POINT pt) const
 {
-    for (const auto& hit : hits_)
-        if (PtInRect(&hit.rect, pt))
+    // A finger needs a bigger target than a mouse pointer; only while a touch
+    // is actually on or near the bar, so the mouse layout stays unchanged.
+    const int pad = touchActive_ ? std::max(2, Px(6, scale_)) : 0;
+    for (const auto& hit : hits_) {
+        RECT r = hit.rect;
+        if (pad) {
+            r.left -= pad;
+            r.top -= pad;
+            r.right += pad;
+            r.bottom += pad;
+        }
+        if (PtInRect(&r, pt))
             return hit.key;
+    }
     return {};
 }
 
@@ -66,8 +81,13 @@ void Bar::HandleMouseMove(HWND h, WPARAM w, POINT pt)
         UpdateDrag(pt);
         return;
     }
+    // A finger drifts far more than a mouse hand: the 4-pixel system drag
+    // threshold turned every tap into an icon drag, leaving only the magnify
+    // animation. Touch needs a deliberate, finger-sized move to reorder.
+    const int dragX = touchActive_ ? Px(28, scale_) : GetSystemMetrics(SM_CXDRAG);
+    const int dragY = touchActive_ ? Px(28, scale_) : GetSystemMetrics(SM_CYDRAG);
     if (pressedLeft_ && !pressed_.empty() && !IsEntry(pressed_) && (w & MK_LBUTTON) &&
-        (std::abs(pt.x - pressPt_.x) > GetSystemMetrics(SM_CXDRAG) || std::abs(pt.y - pressPt_.y) > GetSystemMetrics(SM_CYDRAG))) {
+        (std::abs(pt.x - pressPt_.x) > dragX || std::abs(pt.y - pressPt_.y) > dragY)) {
         BeginDrag(pt);
         return;
     }
@@ -257,8 +277,214 @@ void Bar::HandleRightButtonUp(HWND h, POINT pt)
         onContextMenu(screen);
 }
 
+namespace {
+
+// Touch diagnostics are throttled: one sample per gesture burst is enough to
+// tell whether a device delivers pointer messages at all.
+void LogTouchSample(const wchar_t* tag, uint32_t id, int type, POINT pt, unsigned long error)
+{
+    static ULONGLONG last = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (now - last < 1500)
+        return;
+    last = now;
+    Log(L"touch: %s id=%u type=%d pt=%d,%d err=%lu", tag, id, type, pt.x, pt.y, error);
+}
+
+} // namespace
+
+void Bar::HandleTouch(HWND h, TouchPhase phase, uint32_t id, POINT screen, ULONGLONG now)
+{
+    if (!settings_.touchGestures)
+        return;
+    POINT client = screen;
+    ScreenToClient(h, &client);
+    const POINT pt = LayoutPoint(client);
+    lastTouchTick_ = now;
+    touchActive_ = true;
+    // Only a consumed touch may suppress the compatibility mouse messages it
+    // generates. An unidentified pointer must fall through to the mouse path.
+    suppressTouchMouse_ = true;
+    touchPointerId_ = id;
+
+    switch (phase) {
+    case TouchPhase::Down:
+        // The reveal logic follows GetCursorPos, which a finger does not move.
+        // A touch on the bar is itself an unambiguous reveal request.
+        if (!revealed_) {
+            revealed_ = true;
+            revealedOverGame_ = false;
+            leftAt_ = 0;
+            summonGraceUntil_ = now + 1200;
+            UpdateAutoHide();
+        }
+        touch_.Down(id, pt, now);
+        onInteract();
+        pressPt_ = pt;
+        touchDownClient_ = client;
+        // Take the press now, synchronously. Posting WM_LBUTTONDOWN made it
+        // race with the synthesis and capture messages that touch generates:
+        // the press could be cleared before its matching release ever ran.
+        pressed_ = HitTest(pt);
+        touchPressed_ = pressed_;
+        if (ClickShowsWindowPicker(pressed_)) {
+            KillTimer(h, kTooltipTimer);
+            tooltip_->Hide(false);
+        } else {
+            HideTooltip();
+            if (onPreviewClose)
+                onPreviewClose();
+        }
+        pressedLeft_ = true;
+        scene_.pressedKey = pressed_;
+        scene_.rippleX = float(pt.x);
+        scene_.rippleY = float(pt.y);
+        scene_.rippleMs = ClockMs();
+        Publish();
+        LogTouchSample(L"down", id, int(PT_TOUCH), pt, 0);
+        break;
+    case TouchPhase::Move:
+        touch_.Move(id, pt, now);
+        if (!touch_.Active())
+            return;
+        // A vertical finger movement belongs to a swipe, not to icon reordering.
+        if (!dragging_ && std::abs(pt.y - pressPt_.y) < Px(18, scale_))
+            HandleMouseMove(h, MK_LBUTTON, pt);
+        break;
+    case TouchPhase::Up: {
+        const TouchGesture gesture = touch_.Up(id, pt, now);
+        LogTouchSample(L"up", id, int(gesture), pt, 0);
+        if (gesture == TouchGesture::SwipeUp || gesture == TouchGesture::SwipeDown) {
+            pressed_.clear();
+            touchPressed_.clear();
+            pressedLeft_ = false;
+            scene_.pressedKey.clear();
+            Publish();
+            ClickEntry(gesture == TouchGesture::SwipeUp ? kStartKey : kNotifyKey);
+            break;
+        }
+        // Complete the click straight through the same function the mouse
+        // release uses, with the DOWN target as the hit point. Nothing is
+        // posted, so no capture or synthesis message can cancel it first.
+        if (gesture == TouchGesture::Tap || !touchPressed_.empty()) {
+            pressed_ = touchPressed_;
+            HandleButtonUp(WM_LBUTTONUP, MK_LBUTTON, pressPt_);
+        } else {
+            pressed_.clear();
+            pressedLeft_ = false;
+            scene_.pressedKey.clear();
+            Publish();
+        }
+        touchPressed_.clear();
+        break;
+    }
+    case TouchPhase::Cancel:
+        touch_.Cancel();
+        pressed_.clear();
+        touchPressed_.clear();
+        pressedLeft_ = false;
+        scene_.pressedKey.clear();
+        ReleaseCapture();
+        Publish();
+        break;
+    }
+}
+
+bool Bar::HandleTouchPointer(HWND h, UINT message, WPARAM w, LPARAM l)
+{
+    if (!settings_.touchGestures)
+        return false;
+
+    const uint32_t id = GET_POINTERID_WPARAM(w);
+    lastPointerTick_ = GetTickCount64();
+    // A pointer message always carries screen coordinates in lParam; unlike
+    // GetPointerInfo it stays valid for UP and for messages forwarded by DefWindowProc.
+    POINT screen{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+    POINTER_INPUT_TYPE type = PT_POINTER;
+    unsigned long error = 0;
+    bool touchLike = false;
+    if (GetPointerType(id, &type))
+        touchLike = type == PT_TOUCH || type == PT_PEN;
+    if (!touchLike) {
+        POINTER_INFO info{};
+        if (GetPointerInfo(id, &info)) {
+            type = info.pointerType;
+            screen = info.ptPixelLocation;
+            touchLike = type == PT_TOUCH || type == PT_PEN;
+        } else {
+            error = GetLastError();
+        }
+    }
+    // Capture changes and the tail of a gesture often arrive after the finger
+    // left the digitizer. The finger was identified on DOWN, so trust that.
+    if (!touchLike && touch_.Active() && id == touchPointerId_ &&
+        (message == WM_POINTERUPDATE || message == WM_POINTERUP || message == WM_POINTERCAPTURECHANGED))
+        touchLike = true;
+    if (!touchLike) {
+        LogTouchSample(L"pointer ignored", id, int(type), screen, error);
+        return false; // a mouse pointer keeps the ordinary WM_MOUSE* path
+    }
+
+    TouchPhase phase = TouchPhase::Cancel;
+    switch (message) {
+    case WM_POINTERDOWN: phase = TouchPhase::Down; break;
+    case WM_POINTERUPDATE: phase = TouchPhase::Move; break;
+    case WM_POINTERUP: phase = TouchPhase::Up; break;
+    default: break;
+    }
+    HandleTouch(h, phase, id, screen, GetTickCount64());
+    return true;
+}
+
+void Bar::HandleTouchFallback(HWND h, WPARAM w, LPARAM l)
+{
+    const HTOUCHINPUT touch = reinterpret_cast<HTOUCHINPUT>(l);
+    if (!settings_.touchGestures || GetTickCount64() - lastPointerTick_ < 2000) {
+        CloseTouchInputHandle(touch);
+        return; // WM_POINTER is the primary path; do not act on the same finger twice
+    }
+    const UINT count = LOWORD(w);
+    if (!count) {
+        CloseTouchInputHandle(touch);
+        return;
+    }
+    std::vector<TOUCHINPUT> inputs(count);
+    if (!GetTouchInputInfo(touch, count, inputs.data(), sizeof(TOUCHINPUT))) {
+        LogTouchSample(L"touch read failed", 0, 0, POINT{}, GetLastError());
+        CloseTouchInputHandle(touch);
+        return;
+    }
+    const ULONGLONG now = GetTickCount64();
+    for (const TOUCHINPUT& in : inputs) {
+        TouchPhase phase;
+        if (in.dwFlags & TOUCHEVENTF_DOWN)
+            phase = TouchPhase::Down;
+        else if (in.dwFlags & TOUCHEVENTF_UP)
+            phase = TouchPhase::Up;
+        else if (in.dwFlags & TOUCHEVENTF_MOVE)
+            phase = TouchPhase::Move;
+        else
+            continue;
+        // TOUCHINPUT coordinates are hundredths of a pixel in screen space.
+        POINT screen{std::lround(in.x / 100.0), std::lround(in.y / 100.0)};
+        HandleTouch(h, phase, in.dwID, screen, now);
+    }
+    CloseTouchInputHandle(touch);
+}
+
 LRESULT Bar::OnInput(HWND h, UINT m, WPARAM w, LPARAM l)
 {
+    constexpr ULONGLONG kTouchMouseSuppressMs = 600;
+    const ULONGLONG tickNow = GetTickCount64();
+    if (tickNow - lastTouchTick_ > kTouchMouseSuppressMs)
+        touchActive_ = suppressTouchMouse_ = false;
+    // A click posted for a touch must survive; only the OS compatibility mouse
+    // messages from that same touch are dropped.
+    const bool syntheticMouse = (w & kSyntheticMouseBit) != 0;
+    if (syntheticMouse)
+        w &= ~kSyntheticMouseBit;
+    if (!syntheticMouse && suppressTouchMouse_ && (m == WM_LBUTTONDOWN || m == WM_LBUTTONUP || m == WM_MOUSEMOVE))
+        return 0;
     const POINT pt = LayoutPoint({GET_X_LPARAM(l), GET_Y_LPARAM(l)});
     if (m == AppBarNotice() && AppBarNotice()) {
         if (w == ABN_POSCHANGED) { // another app bar or the taskbar moved: claim the strip again
@@ -289,6 +515,14 @@ LRESULT Bar::OnInput(HWND h, UINT m, WPARAM w, LPARAM l)
         if (onCloseRequest)
             onCloseRequest();
         return 0;
+    case WM_POINTERDOWN:
+    case WM_POINTERUPDATE:
+    case WM_POINTERUP:
+    case WM_POINTERCAPTURECHANGED:
+        if (HandleTouchPointer(h, m, w, l))
+            return 0;
+        break;
+    case WM_TOUCH: HandleTouchFallback(h, w, l); return 0;
     case WM_MOUSEMOVE: HandleMouseMove(h, w, pt); return 0;
     case WM_TIMER:
         if (HandleInputTimer(h, w))
